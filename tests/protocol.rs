@@ -11,7 +11,7 @@ fn frame(seq: u32) -> Frame {
 
 #[test]
 fn dividers_and_bin_boundaries() {
-    let ticks_per_bit = [16, 11, 10, 9, 8, 6, 5, 4, 3, 2];
+    let ticks_per_bit = [64, 16, 11, 10, 9, 8, 6, 5, 4, 3, 2];
     assert_eq!(RATES.len(), ticks_per_bit.len());
     for (&(baud, reg), expected) in RATES.iter().zip(ticks_per_bit) {
         assert_eq!(ticks(reg), Some(expected));
@@ -32,6 +32,9 @@ fn finite_runs() {
     assert!(Run::parse("tx", "1000000", Some("131073")).is_err());
     let longest = Run::parse("duplex", "1000000", Some("131072")).unwrap();
     assert_eq!(longest.limit_us(), 2_726_054_720);
+    let slow = Run::parse("duplex", "250000", Some("32768")).unwrap();
+    assert_eq!(slow.limit_us(), longest.limit_us());
+    assert!(Run::parse("rx", "250000", Some("32769")).is_err());
     let default = Run::parse("tx", "4000000", None).unwrap();
     assert_eq!(default.frames, 100);
     assert_eq!(default.wire_bytes(), 103800);
@@ -47,7 +50,7 @@ fn known_vectors() {
         f[SIZE - 8..],
         [0x52, 0xb8, 0x1f, 0xbc, 0xca, 0x6c, 0x8c, 0x1a]
     );
-    encode(&mut f, Source::Ftdi, 42);
+    encode(&mut f, Source::Host, 42);
     assert_eq!(f[10..18], [0x94, 0x95, 0xc8, 0, 0x89, 0x89, 0x39, 0x5d]);
     assert_eq!(
         f[SIZE - 8..],
@@ -125,7 +128,7 @@ fn rejects_wrong_length_crc_payload_source_and_sequence() {
         r.feed(&f);
     }
     let mut echo = [0; SIZE];
-    encode(&mut echo, Source::Ftdi, 0);
+    encode(&mut echo, Source::Host, 0);
     r.feed(&echo);
     r.feed(&frame(u32::MAX));
     r.feed(&frame(0));

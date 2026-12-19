@@ -6,7 +6,7 @@ use microbit::{
     hal::{
         clocks::Clocks,
         gpio::{DriveConfig, Level},
-        Timer,
+        uarte, Timer,
     },
     pac, Board,
 };
@@ -33,13 +33,21 @@ fn main() -> ! {
     .unwrap();
     let board = Board::take().unwrap();
     let _clocks = Clocks::new(board.CLOCK).enable_ext_hfosc();
+    let route = option_env!("UART_PINS").unwrap_or("0,1");
     let (tx, rx) = if run.mode == Mode::Loopback {
         (board.edge.e02.degrade(), None)
+    } else if route == "usb" {
+        // The BSP owns the link to the interface MCU (P0.06 TX, P1.08 RX).
+        let pins: uarte::Pins = board.uart.into();
+        (
+            pins.txd.into_disconnected(),
+            Some(pins.rxd.into_pullup_input()),
+        )
     } else {
-        let (tx, rx) = match option_env!("UART_PINS").unwrap_or("0,1") {
+        let (tx, rx) = match route {
             "0,1" => (board.edge.e00.degrade(), board.edge.e01.degrade()),
             "12,16" => (board.edge.e12.degrade(), board.edge.e16.degrade()),
-            _ => panic!("UART_PINS must be 0,1 or 12,16"),
+            _ => panic!("UART_PINS must be 0,1, 12,16 or usb"),
         };
         (tx, Some(rx.into_pullup_input()))
     };
@@ -177,7 +185,7 @@ fn transfer(timer: &Clock, run: Run) -> bool {
     let expected = if loopback {
         Source::Nordic
     } else {
-        Source::Ftdi
+        Source::Host
     };
     let mut receiver = Receiver::new(expected, run.frames);
     let mut errors = Errors::default();

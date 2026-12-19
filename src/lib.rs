@@ -7,6 +7,7 @@ use crc::{Crc, CRC_32_ISO_HDLC};
 
 /// Linux request and corresponding experimental Nordic BAUDRATE value.
 pub const RATES: &[(u32, u32)] = &[
+    (250_000, 0x0400_0000),
     (1_000_000, 0x1000_0000),
     (1_454_545, 0x1745_d000),
     (1_600_000, 0x1999_9000),
@@ -80,6 +81,9 @@ impl Run {
         if !(1..=MAX_FRAMES).contains(&frames) {
             return Err("expected 1..=131072 packets");
         }
+        if baud == 250_000 && frames > 32_768 {
+            return Err("expected at most 32768 packets at 250000 baud");
+        }
         Ok(Self {
             mode,
             baud,
@@ -103,14 +107,14 @@ impl Run {
 #[derive(Clone, Copy)]
 pub enum Source {
     Nordic,
-    Ftdi,
+    Host,
 }
 
 fn words(source: Source, sequence: u32) -> impl Iterator<Item = [u8; 4]> {
     let mut x = sequence
         ^ match source {
             Source::Nordic => 0xa5b6_8c17,
-            Source::Ftdi => 0x92e4_973d,
+            Source::Host => 0x92e4_973d,
         };
     core::iter::from_fn(move || {
         x ^= x << 13;

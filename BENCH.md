@@ -41,6 +41,7 @@ bits per second = 16,000,000 / ticks
 
 | Host baud | BAUDRATE | Ticks | FTDI divisor |
 | ---: | --- | ---: | ---: |
+| 250000 | `0x04000000` | 64 | — |
 | 1000000 | `0x10000000` | 16 | 12 |
 | 1454545 | `0x1745D000` | 11 | 8.25 |
 | 1600000 | `0x19999000` | 10 | 7.5 |
@@ -52,6 +53,7 @@ bits per second = 16,000,000 / ticks
 | 5333333 | `0x55555000` | 3 | 2.25 |
 | 8000000 | `0x7FFFF000` | 2 | 1.5 |
 
+We used 250,000 only for the onboard USB control.
 The [Linux driver][driver] uses an effective 12 MHz reference
 for the FT232H at these rates. The last column gives nominal
 divisors. The 1.5 divisor has a special encoding. On the
@@ -98,6 +100,73 @@ The board measured 583,883 µs in each duplex run. Linux
 measured 595,176 and 595,248 µs. All data and UART error
 counts were zero. These short tests cannot establish
 long-term margin or reveal the internal sampling algorithm.
+
+## Onboard USB
+
+We disconnected the FT232H and used the micro:bit's USB
+serial port (board ID 9906, Linux `cdc_acm`). UARTE1 used
+P0.06 for TX and P1.08 for RX. Each active sender attempted
+100 KiB. The table counts verified payload at each receiver.
+
+| Requested baud | Mode | Board RX | Linux RX |
+| ---: | --- | ---: | ---: |
+| 250,000 | Separate runs | 100 KiB | 100 KiB |
+| 250,000 | Duplex, twice | 100 KiB | 100 KiB |
+| 1,000,000 | Separate runs | 100 KiB | 100 KiB |
+| 1,000,000 | Duplex | 57 KiB | 0 KiB |
+| 1,777,778 | Separate runs | 0 KiB | Timeout |
+
+The debug CPU handles both RTT and serial traffic. With
+live RTT polling, Linux verified only 86 KiB in a 1 Mbaud
+TX run. For the table we used `probe-rs download` and
+`reset`, ran the host, then used `attach` to read RTT.
+The `--onboard` option follows this sequence. We did not
+search for the highest working duplex rate below 1 Mbaud.
+
+### Why did 1 Mbaud duplex lose data?
+
+The [Nordic DAPLink driver][daplink] accepts 1 Mbaud.
+That setting controls how long each bit takes. The bridge
+also has to keep up with two continuous streams while
+servicing USB. With 8N1, one byte takes 10 µs at 1 Mbaud.
+Full duplex can therefore require the bridge to handle
+100,000 bytes per second in each direction.
+
+Even the clean one-way runs showed a timing difference.
+Sending 103,800 bytes back to back would take 1.038 s.
+The board took 1.038 s to send them to the bridge, but
+measured 1.894 s to receive them from the bridge. The
+extra time is consistent with gaps in the stream.
+
+During duplex the board received 92,376 UART bytes and
+Linux received 33,571. Linux verified zero complete
+1 KiB payloads. Both endpoints reported zero framing and
+overrun errors. Those counters cannot tell us whether
+the bridge dropped bytes internally.
+
+Upstream DAPLink uses [512-byte buffers][buffers]. Its
+[UART handler][handler] schedules one byte at a time in
+each direction and can discard incoming bytes when the
+receive buffer runs low on space. This could explain the
+losses. We did not instrument the bridge or verify which
+firmware revision was installed, so the cause is open.
+
+### What happened at nine ticks?
+
+At 1,777,778 baud the board counted 51,551 framing errors
+and 2,153 breaks. In the other direction the board sent
+103,800 characters in 584,066 µs but Linux timed out.
+Both one-way tests failed, so we skipped duplex at this
+setting.
+
+Linux reported 1,777,778 baud in both directions. Yet
+after a 1 Mbaud control, the board decoded all 100 KiB
+at 1 Mbaud with Linux requesting 1,777,778. After a
+250,000-baud control it decoded all 100 KiB at 250,000
+with the same Linux request. This suggests the bridge
+kept its previous transmit rate. The [upstream driver][daplink]
+lists rates up to 1 Mbaud and returns an error for unlisted
+rates.
 
 ## External 10 MiB tests
 
@@ -168,7 +237,7 @@ a test packet. One 8N1 UART character carries one byte.
 | 1034 | 4 | CRC-32/ISO-HDLC over the preceding bytes |
 
 Payload words use xorshift32 (13, 17, 5) seeded by sequence
-XOR `0xa5b68c17` for Nordic TX or `0x92e4973d` for FTDI TX.
+XOR `0xa5b68c17` for Nordic TX or `0x92e4973d` for host TX.
 This lets the receiver reject local echo in duplex mode.
 [Protocol tests](tests/protocol.rs) include both vectors.
 
@@ -212,9 +281,11 @@ with Ctrl-C after the summary. A task timeout can require a
 reset because the peripheral may still own its DMA buffers.
 
 - Set `UART_PINS=12,16` when building to use P12 for TX and
-  P16 for RX. The default is `0,1`.
+  P16 for RX. Use `UART_PINS=usb` for the onboard bridge.
+  The default is `0,1`.
 - For longer runs, pass 10240 for 10 MiB. The maximum is
-  131072 packets per direction.
+  131072 packets per direction, or 32768 at 250,000 baud
+  to keep the timeout within the 32-bit timer range.
 - For a scope check, try the commands below. Timing modes
   send blocks of 1,038 identical bytes. At 4 Mbaud expect
   alternating edges 250 ns apart within a block.
@@ -236,3 +307,6 @@ UART_MODE=loopback UART_BAUD=1777778 cargo run --release
 [bins]: https://devzone.nordicsemi.com/cfs-file/__key/communityserver-discussions-components-files/4/nrf52832_5F00_uarte_5F00_baud_5F00_rates.txt
 [loopback]: https://devzone.nordicsemi.com/f/nordic-q-a/43280/technical-question-regarding-uart-baud-rate-generator-baudrate-register-offset-0x524/458424
 [driver]: https://github.com/torvalds/linux/blob/master/drivers/usb/serial/ftdi_sio.c
+[daplink]: https://github.com/ARMmbed/DAPLink/blob/58065c4e2fa0c9420c80b2d3446b8b60c928c0e0/source/hic_hal/nordic/nrf52820/USART_nRF52820.c#L492-L550
+[buffers]: https://github.com/ARMmbed/DAPLink/blob/58065c4e2fa0c9420c80b2d3446b8b60c928c0e0/source/hic_hal/nordic/nrf52820/uart.c#L39-L44
+[handler]: https://github.com/ARMmbed/DAPLink/blob/58065c4e2fa0c9420c80b2d3446b8b60c928c0e0/source/hic_hal/nordic/nrf52820/uart.c#L239-L262

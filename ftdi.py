@@ -1,4 +1,4 @@
-"""Measure UART transfers between a micro:bit V2 and an FT232H on Linux."""
+"""Measure UART transfers via an FT232H or the micro:bit V2 USB interface on Linux."""
 
 import argparse
 import fcntl
@@ -53,6 +53,8 @@ def build(args):
         UART_DELAY_MS="1500",
         UART_AUTO="1",
     )
+    if args.onboard:
+        env["UART_PINS"] = "usb"
     subprocess.run([*cargo, "--target", BOARD], env=env, check=True)
     return host, Path("target", BOARD, "release", "uart-bench")
 
@@ -69,20 +71,30 @@ def board_passed(report, mode, packets):
 
 
 def flash_and_run(fd, args, host_args):
-    """Start the data stream only after the board announces readiness on RTT."""
+    """Keep RTT polling off the shared USB bridge during onboard transfers."""
     host, image = build(args)
-    command = [
-        "probe-rs", "run", "--chip", "nRF52833_xxAA",
-        "--probe", args.flash, "--verify", "--non-interactive",
-        "--no-location", "--no-timestamps", image,
-    ]
+    probe_args = ["--chip", "nRF52833_xxAA", "--probe", args.flash, "--non-interactive"]
+    output = ["--no-location", "--no-timestamps", image]
     limit = 2 * args.packets * BITS_PER_PACKET / int(args.baud) + 10
     ready = "RX armed" if args.mode in ("rx", "duplex") else "TX starts"
+    result = None
+    if args.onboard:
+        subprocess.run(["probe-rs", "download", *probe_args, "--verify", image], check=True)
+        subprocess.run(["probe-rs", "reset", *probe_args], check=True)
+        time.sleep(0.22)  # Allow startup, well before the 1.5 s TX delay.
+        try:
+            result = measure(fd, [host, *host_args], limit)
+        except subprocess.TimeoutExpired:
+            print("Host timed out", file=sys.stderr)
+            result = 1
+        time.sleep(0.85)  # Allow bridge buffers to drain and RX to go quiet.
+        command = ["probe-rs", "attach", *probe_args, *output]
+    else:
+        command = ["probe-rs", "run", *probe_args, "--verify", *output]
     with tempfile.NamedTemporaryFile(dir="target") as log:
         probe = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 30
-            result = None
             while time.monotonic() < deadline:
                 report = Path(log.name).read_text()
                 if probe.poll() is not None or "panicked" in report or "aborted" in report:
@@ -93,7 +105,7 @@ def flash_and_run(fd, args, host_args):
                     if result:
                         return result
                 elif result is not None and "Done." in report:
-                    return int(not board_passed(report, args.mode, args.packets))
+                    return result or int(not board_passed(report, args.mode, args.packets))
                 time.sleep(0.05)
             sys.exit("Timed out waiting for board RTT")
         finally:
@@ -113,7 +125,11 @@ def arguments():
         "--flash", metavar="PROBE",
         help="replace the micro:bit firmware and run via this CMSIS-DAP probe",
     )
-    parser.add_argument("port", help="Linux serial device for the FT232H")
+    parser.add_argument(
+        "--onboard", action="store_true",
+        help="use the micro:bit USB serial bridge instead of edge pins",
+    )
+    parser.add_argument("port", help="Linux serial device for the UART bridge")
     parser.add_argument(
         "mode", choices=["tx", "rx", "duplex", "timing", "send55"],
         help="tx and rx are relative to the micro:bit, send55 is host-only",
@@ -126,8 +142,12 @@ def arguments():
     args = parser.parse_args()
     if not 1 <= args.packets <= 131072:
         parser.error("expected 1 to 131072 packets")
+    if args.baud == "250000" and args.packets > 32768:
+        parser.error("expected at most 32768 packets at 250000 baud")
     if args.flash and args.mode == "send55":
         parser.error("send55 runs on the host only")
+    if args.onboard and not args.flash:
+        parser.error("--onboard selects firmware pins and requires --flash")
     return args
 
 

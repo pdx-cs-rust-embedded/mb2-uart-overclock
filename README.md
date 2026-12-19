@@ -10,6 +10,11 @@ delivered zero bytes.
 Transmission was a different story. The same board sent
 10 MiB to the FT232H at **8 Mbaud** with no detected errors.
 
+The onboard USB serial bridge failed in both directions
+at 1,777,778 baud. At 1 Mbaud each direction passed alone,
+but [simultaneous traffic lost data][duplex]. Two runs at
+250,000 baud passed in both directions simultaneously.
+
 This repository contains the Rust firmware, Linux host tool
 and Python test runner used to explore that gap. The firmware
 changes the UARTE baud register and leaves the CPU clock
@@ -128,7 +133,7 @@ python3 ftdi.py --flash "$PROBE" "$PORT" duplex 1777778 100
 
 For `rx`, look for the micro:bit's `RX` summary with
 `valid=100`, `missing=0` and `clean=true`. For `tx`, read the
-`FTDI RX` summary. For `duplex`, check both. The automated
+`Host RX` summary. For `duplex`, check both. The automated
 command exits successfully only when the board finishes,
 the data checks pass and the Linux UART counters stay clear.
 
@@ -139,6 +144,31 @@ To return to the baseline, rerun the first control command.
 For manual operation, alternate pins and timing checks,
 see the [bench guide](BENCH.md#other-ways-to-run).
 
+### Using only the micro:bit USB cable
+
+Skip the adapter and wiring. Use the micro:bit's own
+serial device and probe. Substitute your port below.
+
+```sh
+PROBE=0d28:0204
+PORT=/dev/ttyACM0
+python3 ftdi.py --onboard --flash "$PROBE" "$PORT" \
+  duplex 250000 100
+```
+
+This flashes the application CPU and leaves the debug
+CPU's firmware alone. The runner reads RTT after the
+transfer so debug polling doesn't compete with serial
+traffic. To repeat the 1 Mbaud comparison, replace the
+last line with `rx 1000000 100`, then `tx 1000000 100`,
+then `duplex 1000000 100`.
+
+For the nine-tick test use `rx 1777778 100` or
+`tx 1777778 100`. Linux can report that speed even when
+the bridge keeps sending at its previous rate. See the
+[USB results](BENCH.md#onboard-usb).
+
+[duplex]: BENCH.md#why-did-1-mbaud-duplex-lose-data
 [uarte]: https://docs.nordicsemi.com/r/bundle/ps_nrf52833/page/uarte.html
 [pins]: https://tech.microbit.org/hardware/edge-connector/
 [probe]: https://probe.rs/docs/getting-started/installation/

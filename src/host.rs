@@ -163,7 +163,7 @@ fn transfer(mut port: File, run: Run, send55: bool) -> Result<()> {
         }
         if ready.contains(PollFlags::OUT) {
             if offset == 0 && !send55 {
-                encode(&mut outgoing, Source::Ftdi, sent);
+                encode(&mut outgoing, Source::Host, sent);
             }
             match port.write(&outgoing[offset..]) {
                 Ok(0) => return Err("serial write stalled".into()),
@@ -186,7 +186,7 @@ fn transfer(mut port: File, run: Run, send55: bool) -> Result<()> {
             termios::tcdrain(&port)?;
         }
         println!(
-            "FTDI TX blocks={sent}/{} wire_bytes={} (check board RTT for RX results)",
+            "Host TX blocks={sent}/{} wire_bytes={} (check board RTT for RX results)",
             run.frames,
             sent as usize * SIZE + offset
         );
@@ -203,7 +203,7 @@ fn transfer(mut port: File, run: Run, send55: bool) -> Result<()> {
         } else {
             let stats = receiver.finish();
             println!(
-                "FTDI RX {stats} elapsed_us={us} useful_B/s={}",
+                "Host RX {stats} elapsed_us={us} useful_B/s={}",
                 stats.bytes_per_second(us)
             );
             clean &= stats.clean();
@@ -255,7 +255,7 @@ mod tests {
         let (mut peer, port) = pair(run.baud);
         std::thread::scope(|scope| {
             let host = scope.spawn(|| transfer(port, run, false).unwrap());
-            let mut checker = Receiver::new(Source::Ftdi, run.frames);
+            let mut checker = Receiver::new(Source::Host, run.frames);
             let mut bytes = [0; SIZE];
             for seq in 0..run.frames {
                 peer.read_exact(&mut bytes).unwrap();
