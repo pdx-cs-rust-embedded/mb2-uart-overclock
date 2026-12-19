@@ -1,4 +1,5 @@
 # How fast can a micro:bit V2 receive UART data?
+Codex with Bart Massey
 
 On one BBC micro:bit V2 wired to an FT232H, the fastest clean
 receive rate we observed was **1,777,778 baud**. At that rate
@@ -141,3 +142,9 @@ see the [bench guide](BENCH.md#other-ways-to-run).
 [uarte]: https://docs.nordicsemi.com/r/bundle/ps_nrf52833/page/uarte.html
 [pins]: https://tech.microbit.org/hardware/edge-connector/
 [probe]: https://probe.rs/docs/getting-started/installation/
+
+## License
+
+This work is made available under the "Apache 2.0 or MIT
+License". See the file `LICENSE.txt` in this distribution for
+license terms.
