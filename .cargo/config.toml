@@ -1,0 +1,13 @@
+[build]
+target = "thumbv7em-none-eabihf"
+
+[target.thumbv7em-none-eabihf]
+runner = "probe-rs run --chip nRF52833_xxAA"
+rustflags = [
+  "-C", "linker=rust-lld",
+  "-C", "link-arg=-Tlink.x",
+]
+
+[alias]
+host = "run --release --target x86_64-unknown-linux-gnu --"
+offline-test = "test --target x86_64-unknown-linux-gnu"

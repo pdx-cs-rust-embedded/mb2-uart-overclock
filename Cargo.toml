@@ -1,0 +1,29 @@
+[package]
+name = "uart-bench"
+version = "0.1.0"
+edition = "2021"
+description = "Measure micro:bit V2 UARTE throughput and errors with a Linux FT232H adapter"
+
+[dependencies]
+crc = "3"
+
+[target.'cfg(target_os = "none")'.dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+embedded-hal = "1"
+static_cell = "2"
+microbit-v2 = "0.16"
+nrf-pac = { version = "0.4", features = ["nrf52833"] }
+panic-rtt-target = "0.2"
+rtt-target = "0.6"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["termios", "event", "fs"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { version = "1", features = ["pty"] }
+
+[profile.release]
+debug = 1
+lto = true
+codegen-units = 1
